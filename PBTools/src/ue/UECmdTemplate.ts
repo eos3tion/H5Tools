@@ -13,17 +13,17 @@ const cacheByFile: { [file: string]: { dict: { [name: string]: number }; eol: st
 /**
  * 用于创建指令号常量文件
  *
- * 指令在协议里就是一个 4 字节整型，生成物只有常量，不再输出名称映射表
+ * 消息名到指令号只来自 (icmd) 选项，旧的 (cmd) 字符串已经废弃，这里不再参与任何逻辑
  *
- * 协议数据是按 wiki 页面分多次传进来的：第一次调用读既有文件作为基线，
- * 之后同一文件的调用直接在这个基线上继续合并，最后写回，
- * 多页面因此逐页累积，已下发过的编号不会因为后来的页面没再出现而丢失
+ * 协议数据按 wiki 页面分多次传进来：第一次调用读既有文件作为基线，
+ * 之后同一文件的调用继续在基线上合并，最后写回；
+ * 协议里改了编号时以新编号覆盖并提示
  *
  * @export
  * @class CmdTemplate
  */
 
-export function addCmds(file: string, cmds: UECmdDict, c2stype: string, error: Function, ModuleAPIName: string, icmds_c: { [cmd: string]: number }, icmds_s: { [icmd: number]: string }) {
+export function addCmds(file: string, names: string[], c2stype: string, error: Function, ModuleAPIName: string, icmds: { [name: string]: number }) {
     let cache = cacheByFile[file];
 
     if (!cache) {
@@ -46,7 +46,7 @@ export function addCmds(file: string, cmds: UECmdDict, c2stype: string, error: F
                 dict[res[1]] = parseInt(res[2], 10);
             }
             if (Object.keys(dict).length === 0) {
-                error(`没有从 ${file} 读到任何已有指令，本次只会写入本页数据`);
+                error(`没有从 ${file} 读到任何已有指令，本次只写入本页数据`);
             }
         }
 
@@ -57,36 +57,28 @@ export function addCmds(file: string, cmds: UECmdDict, c2stype: string, error: F
     const intDict = cache.dict;
     const baseCount = Object.keys(intDict).length;
 
-    // 本页新数据：icmds_s 是"指令号 -> 指令名"，反查成"指令名 -> 指令号"
-    const sCmdToInt: { [cmd: string]: number } = {};
-    for (const icmd in icmds_s) {
-        sCmdToInt[icmds_s[icmd]] = parseInt(icmd, 10);
-    }
-
-    // 合并：本页数据并入基线。同一指令的编号一旦下发就不能再变，
-    // 基线里已有但本页没出现的常量原样保留
+    // 合并本页数据：基线里已有但本页没出现的常量原样保留
     let added = 0;
-    for (const name in cmds) {
-        const cmd = cmds[name];
-        // 客户端指令走 C 表，其余按服务端消息处理
-        const icmd = name.endsWith(c2stype) ? icmds_c[cmd] : sCmdToInt[cmd];
+    let changed = 0;
+    for (const name of names) {
+        const icmd = icmds[name];
         const old = intDict[name];
         if (icmd === undefined) {
-            // 这一页没写 (icmd) 时，沿用基线里已下发的编号，不能因为某页漏写就把常量清掉
+            // 这一页没写 (icmd)：基线里已下发的编号继续沿用，不能因为某页漏写就把常量清掉
             if (old !== undefined) {
                 continue;
             }
-            error(`${name} 缺少整数指令号（cmd: ${cmd}）`);
+            error(`${name} 缺少整数指令号（(icmd)）`);
             continue;
         }
-        if (old !== undefined && old != icmd) {
-            error(`${name} 的整数指令号与已存在的值不一致：${old} != ${icmd}`);
-        } else {
-            if (old === undefined) {
-                added++;
-            }
-            intDict[name] = icmd;
+        if (old === undefined) {
+            added++;
+        } else if (old != icmd) {
+            // 协议改了编号：直接覆盖，只提示一条
+            error(`${name} 的指令号由 ${old} 改为 ${icmd}（已覆盖）`);
+            changed++;
         }
+        intDict[name] = icmd;
     }
 
     // 按常量名排序，保证生成结果稳定
@@ -100,7 +92,7 @@ export function addCmds(file: string, cmds: UECmdDict, c2stype: string, error: F
  * 网络指令号表：指令在协议里就是一个 4 字节整型，没有名称形态。
  * 客户端发往服务端的指令以 ${c2stype} 结尾，服务端下发的消息以 _S 结尾。
  * 本文件由 PBTools 生成，请勿手工修改。
- * 本次生成：既有 ${baseCount} 条，本页新增 ${added} 条，共 ${arr.length} 条。
+ * 本次生成：既有 ${baseCount} 条，新增 ${added} 条，变更 ${changed} 条，共 ${arr.length} 条。
  */
 class ${ModuleAPIName}NetCMDs
 {

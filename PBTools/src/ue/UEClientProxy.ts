@@ -126,9 +126,8 @@ function parseProto(proto: string, gcfg?: ClientCfg, url?: string) {
         createContent("code", className + UEConstString.FileH, idx++, clientCode);
     }
     let hasService = false;
-    let cmdDict: { [name: string]: string } = {};
-    let cmdIcmdDict_C: { [name: string]: number } = {};
-    let cmdIcmdDict_S: { [name: number]: string } = {};
+    let cmdNames: string[] = [];
+    let cmdIcmdDict: { [name: string]: number } = {};
     // 客户端和服务端的Service收发数组
     let deles: string[] = [], funcs: string[] = [], sendRegs: string[] = [], handlers: string[] = [], cRegs: string[] = [], cIncludes: string[] = [], implLines: string[] = [], simports: string[] = [];
 
@@ -151,7 +150,6 @@ function parseProto(proto: string, gcfg?: ClientCfg, url?: string) {
         let repeatedCount = 0;
         let fieldDatas: FieldData[] = [];
         let imports: string[] = [];
-        let cmddata: UECmdType = options[Options.CMD];
         // 整数型cmd
         let icmddata = options["(icmd)"];
 
@@ -197,7 +195,7 @@ function parseProto(proto: string, gcfg?: ClientCfg, url?: string) {
         if (c) { // client to server
             if (!nofunc) {
                 hasService = true;
-                cmdDict[className] = cmddata;
+                cmdNames.push(className);
                 //创建send指令
                 makeSendFunDefine(className, channel, funcs, sendRegs);
                 makeSendFunImpl(service, className, implLines);
@@ -205,19 +203,19 @@ function parseProto(proto: string, gcfg?: ClientCfg, url?: string) {
 
             }
             if (icmddata !== undefined) {
-                cmdIcmdDict_C[cmddata] = icmddata;
+                cmdIcmdDict[className] = icmddata;
             }
 
         } else if (s) { // server to client
             hasService = true;
-            cmdDict[className] = cmddata;
+            cmdNames.push(className);
             //创建Receive指令
             makeReceiveDele(className, deles);
             makeReceiveHandler(className, handlers);
             makeRegs(className, cRegs);
             cIncludes.push(getInclude(className, "msgs/", cdir));
             if (icmddata !== undefined) {
-                cmdIcmdDict_S[icmddata] = cmddata;
+                cmdIcmdDict[className] = icmddata;
             }
         }
 
@@ -241,7 +239,7 @@ function parseProto(proto: string, gcfg?: ClientCfg, url?: string) {
         let crout = path.join(cprefix, UEConstString.PBCmdName + UEConstString.FileH);
         let out: string;
         try {
-            out = addCmds(crout, cmdDict, c2s, error, ModuleAPIName, cmdIcmdDict_C, cmdIcmdDict_S);
+            out = addCmds(crout, cmdNames, c2s, error, ModuleAPIName, cmdIcmdDict);
 
             log(`<font color="#0c0">生成客户端代码成功，${crout}</font>`);
         } catch (e) {
