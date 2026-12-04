@@ -16,6 +16,12 @@ interface Date {
 declare function ready(hander: () => void);
 declare var nodeRequire: NodeRequire;
 
+/**
+ * 最小化代码，用于比较代码内容是否相同
+ * @param code
+ */
+declare function minifyCode(code: string): string;
+
 
 interface cookiesUtils {
     /**

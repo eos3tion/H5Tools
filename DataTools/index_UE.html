@@ -30,17 +30,17 @@
         }
     </style>
     <script src="../helpers/cookie.js"></script>
-    <script src="dist/WallanUECodeMaker.js" type="module"></script>
+    <script src="dist/CodeMaker/Client_UE_CPP.js" type="module"></script>
     <script src="dist/index.js" type="module"></script>
 </head>
 
 <body>
     <div>
-        <div style="display: none;">客户端项目根目录：<input id="txtClientPath" style="width:400px;" type="input" value="" />
-            生成代码:<input id="chkClientPath" type="checkbox" checked="checked" /> 使用 es module:<input id="chkESModule"
-                type="checkbox" /><br /></div> UE C++文件生成目录：
-        <input id="txtServerPath" style="width:400px;" type="input" value="" /> 生成代码:<input id="chkServerPath"
-            type="checkbox" checked="checked" /><br />
+        <div>UE C++文件生成目录（客户端）：<input id="txtClientPath" style="width:400px;" type="input" value="" />
+            生成代码:<input id="chkClientPath" type="checkbox" checked="checked" /> <span style="display: none;">使用 es
+                module:<input id="chkESModule" type="checkbox" /></span><br /></div>
+        <div style="display: none;">服务端项目根目录：<input id="txtServerPath" style="width:400px;" type="input" value="" />
+            生成代码:<input id="chkServerPath" type="checkbox" checked="checked" /></div>
         <div style="display: none;">国际化文件xlsx路径:<input id="txtG11nPath" style="width:400px;" type="input" value="" />
             生成:<input id="chkG11nPath" type="checkbox" /></div>
     </div>

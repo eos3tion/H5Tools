@@ -1,4 +1,4 @@
-import { getManualCodeInfo, genManualAreaCode } from "./MenualCodeHelper.js";
+import { getManualCodeInfo, genManualAreaCode } from "../MenualCodeHelper.js";
 const path: typeof import("path") = nodeRequire("path");
 
 const getPros = [] as string[];
@@ -11,6 +11,10 @@ let _pathSPackage: string;
 let className: string;
 
 function addProperty(define: ProDefine, checker: TypeChecker, descs: string[]) {
+    //设置为 local 或 serverWithJSON 时只存储数据，不自动生成代码
+    if (define.server != ProType.Common) {
+        return;
+    }
     getPros.push(`private ${checker.javaType} ${define.name};`);
     getPros.push(`/**`);
     descs.forEach(line => {
@@ -62,7 +66,8 @@ public class ${className}${sSuper ? " extends " + sSuper : ""}${sInterfaces.leng
 }`,
             path: _outFilePath,
             packagePath: _pathSPackage,
-            className
+            className,
+            lang: "java"
         }
 
     }
@@ -92,9 +97,12 @@ function getJavaName(name: string) {
     return name[0].toUpperCase() + name.substr(1);
 }
 
-window.serverCodeMaker = {
+window.codeMakers = window.codeMakers || [];
+window.codeMakers.push({
+    name: "Server_Java",
+    side: CodeMakerSide.Server,
     init,
     addProperty,
     flash,
     getExt
-}
+})

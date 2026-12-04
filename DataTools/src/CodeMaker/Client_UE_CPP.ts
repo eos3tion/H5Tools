@@ -1,4 +1,4 @@
-import { getManualCodeInfo, genManualAreaCode } from "./MenualCodeHelper.js";
+import { getManualCodeInfo, genManualAreaCode } from "../MenualCodeHelper.js";
 const path: typeof import("path") = nodeRequire("path");
 
 const pros = [] as string[];
@@ -7,7 +7,7 @@ let _cfg: GlobalCfg;
 let _fcfg: FileConfig;
 let sdict: { [index: string]: string };
 let _outFilePath: string;
-let _pathSPackage: string;
+let _pathCPackage: string;
 let className: string;
 
 const Defs = {
@@ -18,6 +18,10 @@ const Defs = {
 }
 
 function addProperty(define: ProDefine, checker: TypeChecker, descs: string[]) {
+    //UE 的结构体只处理前端直接解析的字段
+    if (define.client != ProType.Common) {
+        return;
+    }
 
     pros.push(`/**`);
     descs.forEach(line => {
@@ -36,7 +40,7 @@ function addProperty(define: ProDefine, checker: TypeChecker, descs: string[]) {
 
 function flash() {
     let createTime = new Date().format("yyyy-MM-dd HH:mm:ss");
-    // 生成服务端代码
+    // 生成客户端代码
     if (pros.length) {
         return {
             code:
@@ -63,8 +67,9 @@ struct F${className} : public FTableRowBase
 	${pros.join(`\n\t`)}
 };`,
             path: _outFilePath,
-            packagePath: _pathSPackage,
-            className
+            packagePath: _pathCPackage,
+            className,
+            lang: "cpp"
         }
 
     }
@@ -83,19 +88,22 @@ function getExt() {
 }
 
 function getFilePath(fcfg: FileConfig) {
-    let { sfilePackage, name, sPath } = fcfg;
-    _pathSPackage = sfilePackage.replace(/\./g, "/");
+    let { cfilePackage, name, cPath } = fcfg;
+    _pathCPackage = (cfilePackage || "").replace(/\./g, "/");
     className = `${getFileName(name)}${Suffix.Server}`;
-    return path.join(sPath, _pathSPackage, `${className}${getExt()}`)
+    return path.join(cPath, _pathCPackage, `${className}${getExt()}`)
 }
 
 function getFileName(name: string) {
     return name[0].toUpperCase() + name.substr(1);
 }
 
-window.serverCodeMaker = {
+window.codeMakers = window.codeMakers || [];
+window.codeMakers.push({
+    name: "Client_UE_CPP",
+    side: CodeMakerSide.Client,
     init,
     addProperty,
     flash,
     getExt
-}
+})

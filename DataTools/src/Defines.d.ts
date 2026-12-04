@@ -280,6 +280,10 @@ interface FileConfig {
      * 服务端代码导出路径
      */
     sPath: string;
+    /**
+     * 客户端代码是否使用 ES Module 形式
+     */
+    useESModule?: boolean;
 }
 
 interface MsgCodeCfg {
@@ -978,6 +982,20 @@ declare const enum SheetNames {
     Config = "程序配置",
 }
 
+/**
+ * 代码生成器处理的数据侧
+ */
+declare const enum CodeMakerSide {
+    /**
+     * 客户端，读取属性配置中的 client（表配置的前端解析列）
+     */
+    Client = 0,
+    /**
+     * 服务端，读取属性配置中的 server（表配置的后端解析列）
+     */
+    Server = 1,
+}
+
 interface CodeFlashResult {
     /**
      * 输出路径
@@ -995,21 +1013,47 @@ interface CodeFlashResult {
      * 类名字
      */
     className: string;
+    /**
+     * 输出文件的扩展名，不设置时使用生成器的 getExt()
+     */
+    ext?: string;
+    /**
+     * 代码语言，用于界面高亮
+     */
+    lang?: string;
+    /**
+     * 生成的是否为 class（仅客户端代码生成器会设置）
+     */
+    isClass?: boolean;
+    /**
+     * 是否生成了配置数据的类定义（仅客户端代码生成器会设置）
+     */
+    hasCfgClass?: boolean;
 }
 
 /**
- * 服务端代码生成器
+ * 代码生成器，注册到 codeMakers 数组后由 index.ts 调用
  */
 interface CodeMaker {
     /**
+     * 生成器的名称，如 Client_UE_CPP、Server_Java，用于在界面上区分各生成器的输出
+     */
+    name: string;
+    /**
+     * 处理的数据侧，客户端生成器读取属性的 client 配置，服务端生成器读取属性的 server 配置
+     */
+    side: CodeMakerSide;
+    /**
      * 添加要导出的属性定义
-     * @param define 
+     * @param define 属性的定义
+     * @param checker 属性的类型检查器
+     * @param descs 属性的描述，按行拆分
      */
     addProperty(define: ProDefine, checker: TypeChecker, descs: string[]);
     /**
-     * 输出字符串
+     * 输出字符串，一个生成器可以一次输出多个文件
      */
-    flash(): CodeFlashResult;
+    flash(): CodeFlashResult | CodeFlashResult[];
     /**
      * 初始化
      */
@@ -1022,9 +1066,11 @@ interface CodeMaker {
 }
 
 
-declare var serverCodeMaker: CodeMaker
-
-declare var clientCodeMaker: CodeMaker
+/**
+ * 已注册的代码生成器
+ * 各生成器脚本加载时向此数组注册自己，index.ts 按 side 分发属性
+ */
+declare var codeMakers: CodeMaker[]
 
 /**
  * 文件后缀

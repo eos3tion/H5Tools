@@ -6,7 +6,6 @@ const clipboard = nodeRequire('electron').clipboard;
 import { PluginErrorType } from "./PluginErrorType.js";
 import { writeJSONData, writeAMFData, readAMFData, writeCommonBinData } from "./DataReadWrite.js";
 import { TypeCheckers } from "./TypeCheckers.js";
-import { genManualAreaCode, getManualCodeInfo, hasManualAreaCode, getRawManualAreaCode } from "./MenualCodeHelper.js";
 import ClientRegTemplate from "./ClientRegTemplate.js";
 import PluginLoader from "./PluginLoader.js";
 import asyncFileLoad from "./asyncFileLoad.js";
@@ -229,7 +228,12 @@ export class ExcelDataSaver {
                     packageDatas(path.join(gcfg.serverPath, Extra), gcfg.serverPath, gcfg.serverExtra, Ext.ServerData);
                 }
                 if (cout) {
-                    createContent($g("code"), "ExtraData", idx++, cout);
+                    createContent($g("code"), "ExtraData", [{
+                        maker: "Client_ExtraData",
+                        name: `ExtraData${Ext.ClientDefine}`,
+                        code: cout,
+                        lang: "typescript"
+                    }]);
                 }
                 let cregout = "";
                 // 尝试生成注册文件
@@ -246,7 +250,12 @@ export class ExcelDataSaver {
 
                 }
                 if (cregout) {
-                    createContent($g("code"), "字典", idx++, cregout);
+                    createContent($g("code"), "字典", [{
+                        maker: "Client_RegClass",
+                        name: "字典",
+                        code: cregout,
+                        lang: "typescript"
+                    }]);
                 }
                 //检查是否有完结处理
                 if (gcfg.endScript) {
@@ -630,7 +639,8 @@ class XLSXDecoder {
             name: fname,
             path: file.path,
             cPath,
-            sPath
+            sPath,
+            useESModule
         } as FileConfig
         /**
          * 检查行是否在范围内
@@ -1045,286 +1055,95 @@ class XLSXDecoder {
                 tryDeleteFile(fname, gcfg.serverPath, sext);
             }
 
-            const serverCodeMaker = window.serverCodeMaker;
+            /**
+             * 已注册的代码生成器
+             */
+            const codeMakers = window.codeMakers || [];
 
-            if (serverCodeMaker) {
-                serverCodeMaker.init(fileCfg, gcfg);
+            for (let maker of codeMakers) {
+                maker.init(fileCfg, gcfg);
             }
 
-            let cPros: string[] = [];
-            // let sPros: string[] = [];
-            let cout: string = "", sout: string = "";
+            /**
+             * 本次生成的代码，按生成器分抽屉展示
+             */
+            let outputs: CodeOutputItem[] = [];
             let cFlag: boolean;
-            let cLocal: string[] = [];
-            let cSData: string[] = [];
+            let cIsClass: boolean;
 
             for (let define of defines) {
                 if (!define) {
                     continue;
                 }
                 let checker = define.checker;
-                let proA = ["/**"];
                 let descs = define.desc.trim().split(/\r\n|\r|\n/g);
-                descs.forEach(line => {
-                    if (line) {
-                        proA.push(` * ${line}  `);
+
+                //客户端代码生成器自行判断该属性是否需要输出
+                for (let maker of codeMakers) {
+                    //生成器声明自己处理哪一侧的数据，只把对应侧配置了类型的属性交给它
+                    let proType = maker.side == CodeMakerSide.Client ? define.client : define.server;
+                    if (proType != ProType.None) {
+                        maker.addProperty(define, checker, descs);
                     }
-                });
-                proA.push(` */`);
-                proA.push(`${define.name}: ${checker.type};`);
-
-                let def = "";
-                if (define.def) {
-                    def = define.def;
-                }
-                let client = define.client;
-                if (client == ProType.Common) {
-                    proA.forEach(line => {
-                        cPros.push(line);
-                    })
-                } else if (client == ProType.Local) {
-                    proA.forEach(line => {
-                        cLocal.push(line);
-                    })
-                } else if (client == ProType.ServerWithJSON) {
-                    proA.forEach(line => {
-                        cSData.push(line);
-                    })
-                }
-
-                let server = define.server;
-                if (serverCodeMaker && server == ProType.Common) {//如果设置为2则不自动生成代码，但是会存储数据
-                    serverCodeMaker.addProperty(define, checker, descs);
-                    // sPros.push(`private ${checker.javaType} ${define.name};`);
-                    // sPros.push(`/**`);
-                    // descs.forEach(line => {
-                    //     sPros.push(` * ${line}  `);
-                    // });
-                    // sPros.push(` */`);
-                    // sPros.push(`public ${checker.javaType} get${getJavaName(define.name)}() {`);
-                    // sPros.push(`\treturn ${define.name};`);
-                    // sPros.push(`}`);
-                    // sPros.push(`public void set${getJavaName(define.name)}(${checker.javaType} ${define.name}) {`);
-                    // sPros.push(`\tthis.${define.name} = ${define.name};`);
-                    // sPros.push(`}`);
                 }
             }
 
-            let createTime = new Date().format("yyyy-MM-dd HH:mm:ss");
-            let cIsClass: boolean;
-            let ext = Ext.ClientCode;
-            if (cfilePackage != undefined) {
-                if (cNeedGen) {
-                    let className = fname + Suffix.Client;
-                    let fileName = path.join(cPath, cfilePackage, className);
-                    let cdict = getManualCodeInfo([fileName + Ext.ClientCode, fileName + Ext.ClientDefine]);
-                    // 生成客户端代码
-                    if (cPros) {
-                        let hasDecode = !!cLocal.length || hasManualAreaCode("$decode", cdict);
-                        let isClass = hasDecode || !!cSuper;
-                        if (!isClass) {
-                            let area2 = getRawManualAreaCode("$area2", cdict);
-                            if (area2) {
-                                // 检查area2中，是否出现 #12 提到的
-                                // 必须生成class的情况有：
-                                // 1. 有赋值的情况
-                                // 2. 有 getter  setter的情况
-                                // 3. 以及有方法的情况
-
-                                // 过滤掉注释的内容
-                                var tokenizer = /"|(\/\*)|(\*\/)|(\/\/)|\n|\r/g,
-                                    in_string = false,
-                                    in_multiline_comment = false,
-                                    in_singleline_comment = false,
-                                    tmp, tmp2, new_str = [], ns = 0, from = 0, lc: string, rc: string;
-
-                                tokenizer.lastIndex = 0;
-
-                                while (tmp = tokenizer.exec(area2)) {
-                                    lc = RegExp["$`"];
-                                    rc = RegExp["$'"];
-                                    if (!in_multiline_comment && !in_singleline_comment) {
-                                        tmp2 = lc.substring(from);
-                                        if (!in_string) {
-                                            tmp2 = tmp2.replace(/(\n|\r|\s)*/g, "");
-                                        }
-                                        if (tmp2) {
-                                            new_str[ns++] = tmp2;
-                                        }
-                                    }
-                                    from = tokenizer.lastIndex;
-
-                                    if (tmp[0] == "\"" && !in_multiline_comment && !in_singleline_comment) {
-                                        tmp2 = lc.match(/(\\)*$/);
-                                        if (!in_string || !tmp2 || (tmp2[0].length % 2) == 0) {	// start of string with ", or unescaped " character found to end string
-                                            in_string = !in_string;
-                                        }
-                                        from--; // include " character in next catch
-                                        rc = area2.substring(from);
-                                    }
-                                    else if (tmp[0] == "/*" && !in_string && !in_multiline_comment && !in_singleline_comment) {
-                                        in_multiline_comment = true;
-                                    }
-                                    else if (tmp[0] == "*/" && !in_string && in_multiline_comment && !in_singleline_comment) {
-                                        in_multiline_comment = false;
-                                    }
-                                    else if (tmp[0] == "//" && !in_string && !in_multiline_comment && !in_singleline_comment) {
-                                        in_singleline_comment = true;
-                                    }
-                                    else if ((tmp[0] == "\n" || tmp[0] == "\r") && !in_string && !in_multiline_comment && in_singleline_comment) {
-                                        in_singleline_comment = false;
-                                    }
-                                    else if (!in_multiline_comment && !in_singleline_comment && !(/\n|\r|\s/.test(tmp[0]))) {
-                                        new_str[ns++] = tmp[0];
-                                    }
-                                }
-                                new_str[ns++] = rc;
-                                area2 = new_str.join("");
-
-                                //检查area2中是否有 `=`
-                                //有 = 必然有赋值 
-                                //有 /\)\s*?\{/ 必有方法实体，唯一例外的情况是 ") {" 作为key出现在字符串中，如 m:{") {":string}，但实际项目中还没有出现过这种情况
-                                area2 = area2.replace(/"[^"].*?"|'[^'].*?'/g, `""`);
-                                isClass = /=|\)\s*?\{/mg.test(area2);
-                            }
-                        }
-                        if (cInstanceType == CfgInstanceType.Class) {//配置中写了是class，不做判断，强制按class解析
-                            isClass = true;
-                        }
-                        cIsClass = isClass;
-                        let classHead: string;
-                        let modName = gcfg.clientModule || `jy.${gcfg.project}`;
-                        let namespace = "namespace";
-                        if (isClass) {
-                            classHead = `export class ${className}${cSuper ? " extends " + cSuper : ""}${cInterfaces.length ? " implements " + cInterfaces.join(",") : ""}`;
-                        } else {
-                            ext = Ext.ClientDefine;
-                            if (useESModule) {
-                                classHead = `interface ${className}${cInterfaces.length ? " extends " + cInterfaces.join(",") : ""}`
-                            } else {
-                                namespace = "declare namespace";
-                                classHead = `export interface ${className}${cInterfaces.length ? " extends " + cInterfaces.join(",") : ""}`
-                            }
-                        }
-                        let outlines = [
-                            `/**`,
-                            `* 由junyouH5数据生成工具，从${file.path}生成`,
-                            `* 创建时间：${createTime}`,
-                            `**/`,
-                        ]
-                        if (!useESModule) {
-                            outlines.push(
-                                `${namespace} ${modName} {`,
-                                `\t${genManualAreaCode("$area1", cdict, "\t")}`,
-                            )
-                        }
-                        if (cPros.length || cLocal.length || hasDecode) {
-                            cFlag = true;
-                            outlines.push(
-                                `\t${classHead} {`,
-                                `\t\t${cPros.join("\n\t\t")}`,
-                                `\t\t${genManualAreaCode("$area2", cdict, `\t\t`)}`,
-                            )
-                            if (hasDecode) {
-                                outlines.push(
-                                    `\t\tpublic decode(${cLocal.length ? `local: Local` : ""}) {`,
-                                    `\t\t\t${genManualAreaCode("$decode", cdict, `\t\t\t`)}`,
-                                    `\t\t}`
-                                )
-                            }
-                            outlines.push(
-                                `\t}`
-                            )
-                            if (cLocal.length) {
-                                outlines.push(
-                                    `\tinterface Local{`,
-                                    `\t\t${cLocal.join("\n\t\t")}`,
-                                    `\t}`,
-                                )
-                            }
-
-                            let type: string;
-                            let modulePrefix = useESModule ? "" : `${modName}.`
-                            switch (cTableType) {
-                                case CfgDataType.Array:
-                                    type = `${modulePrefix}${className}[]`;
-                                    break;
-                                case CfgDataType.ArraySet:
-                                    type = `ArraySet<${modulePrefix}${className}>`;
-                                    break;
-                                case CfgDataType.Dictionary:
-                                    type = `{ [${clientMainKey}: ${cMainKeyType}]: ${modulePrefix}${className} }`;
-                                    break;
-                            }
-                            outlines.push(
-                                `\t${useESModule ? "" : "export"} interface CfgData {`,
-                                `\t\t${fname}: ${type}`,
-                                `\t}`,
-                                `\t${genManualAreaCode("$area3", cdict, `\t`)}`,
-                            )
-                        }
-
-                        if (cSData.length) {
-                            outlines.push(
-                                `\t/**`,
-                                `\t* 此数据通过服务端协议获得，此处只增加定义`,
-                                `\t**/`,
-                                `\t${useESModule ? "" : "export"} interface $${className} {`,
-                                `\t\t${cSData.join("\n\t\t")}`,
-                                `\t\t${genManualAreaCode(`$cdata`, cdict, `\t\t`)}`,
-                                `\t}`,
-                            )
-                        }
-                        if (!useESModule) {
-                            outlines.push(
-                                `}`,
-                                `${genManualAreaCode("$area4", cdict)}`
-                            )
-                        }
-                        cout = outlines.join("\n");
-                    }
+            for (let maker of codeMakers) {
+                //生成器声明自己处理哪一侧的数据，客户端输出到前端目录，服务端输出到后端目录
+                let isClient = maker.side == CodeMakerSide.Client;
+                let pkg = isClient ? cfilePackage : sfilePackage;
+                let outPath = isClient ? cPath : sPath;
+                let needGen = isClient ? cNeedGen : sNeedGen;
+                if (pkg == undefined) {
+                    log(`${maker.name}没有配置[${isClient ? "前端" : "后端"}包结构]，无需生成${fname}`, `#0a0`);
+                    continue;
+                }
+                if (!needGen) {
+                    log(`${maker.name}没有任何字段有输出，无需生成${fname}`, `#0a0`);
+                    continue;
+                }
+                let flashResult = maker.flash();
+                if (!flashResult) {
+                    log(`${maker.name}没有任何字段有输出，无需生成${fname}`, `#0a0`);
+                    continue;
+                }
+                //允许生成器一次输出多个文件
+                let results = Array.isArray(flashResult) ? flashResult : [flashResult];
+                for (let result of results) {
+                    let ext = result.ext || maker.getExt?.() || "";
                     // 尝试存储文件
-                    saveCodeFile(cPath, cfilePackage, cout, className, ext);
-                }
-                else {
-                    log(`客户端没有任何字段有输出，无需生成${fname}`, `#0a0`);
-                }
-            } else {
-                log(`客户端没有配置[前端包结构]，无需生成${fname}`, `#0a0`);
-            }
-            if (sfilePackage != undefined) {
-                let ext = serverCodeMaker?.getExt?.() || Ext.ServerCode;
-                if (sNeedGen) {
-                    // 生成服务端代码
-                    if (serverCodeMaker) {
-                        let result = serverCodeMaker.flash();
-                        if (result) {
-                            let { code, packagePath, className } = result;
-                            sout = code;
-                            saveCodeFile(sPath, packagePath, sout, className, ext);
-                        } else {
-                            log(`服务端没有任何字段有输出，无需生成${fname}${ext}`, `#0a0`);
+                    saveCodeFile(outPath, result.packagePath, result.code, result.className, ext);
+                    outputs.push({
+                        maker: maker.name,
+                        name: `${result.className}${ext}`,
+                        code: result.code,
+                        lang: result.lang
+                    });
+                    if (isClient) {
+                        if (result.isClass != undefined) {
+                            cIsClass = result.isClass;
+                        }
+                        if (result.hasCfgClass != undefined) {
+                            cFlag = result.hasCfgClass;
                         }
                     }
-                } else {
-                    log(`服务端没有配置[后端包结构]，无需生成${fname}${ext}`, `#0a0`);
                 }
-                createContent($g("code"), fname, idx++, cout, sout);
-                // 尝试生成注册文件
-                if (cFlag && cPath && gcfg.clientRegClass) {
-                    let setting = {} as ConfigKeyBin;
-                    setting.isClass = cIsClass;
-                    setting.mainKey = clientMainKey;
-                    setting.type = cTableType;
-                    setting.fname = fname;
-                    if (hasExtra.hasClient) {
-                        setting.hasExtra = true;
-                    }
-                    configKeyInfo.cFileNames.set(fname, setting);
-                }
-
-                cb(file, false, hasExtra);
             }
+            createContent($g("code"), fname, outputs);
+            // 尝试生成注册文件
+            if (cFlag && cPath && gcfg.clientRegClass) {
+                let setting = {} as ConfigKeyBin;
+                setting.isClass = cIsClass;
+                setting.mainKey = clientMainKey;
+                setting.type = cTableType;
+                setting.fname = fname;
+                if (hasExtra.hasClient) {
+                    setting.hasExtra = true;
+                }
+                configKeyInfo.cFileNames.set(fname, setting);
+            }
+
+            cb(file, false, hasExtra);
         }
     }
 
@@ -1454,6 +1273,7 @@ function tryDeleteFile(fname: string, dir: string, ext: string = Ext.Json) {
     }
 }
 
+
 /**
    * 存储文件
    * 
@@ -1472,10 +1292,8 @@ function saveCodeFile(dir: string, filePackage: string, content: string, fname: 
                     let file = path.join(fullPath, fname);
                     if (fs.existsSync(file)) {// 有原始文件
                         let originContent = fs.readFileSync(file, "utf8");
-                        //yyyy-MM-dd HH:mm:ss
-                        originContent = originContent.replace(/\s*[/][*][*]\s+[*][ ]由junyouH5数据生成工具，[^]*?创建时间：\d{4}-\d{2}-\d{2}[ ]\d{2}:\d{2}:\d{2}\s+[*][*][/]\s*/, "").replace(/\r\n/g, "\n");
-                        let newData = content.replace(/\s*[/][*][*]\s+[*][ ]由junyouH5数据生成工具，[^]*?创建时间：\d{4}-\d{2}-\d{2}[ ]\d{2}:\d{2}:\d{2}\s+[*][*][/]\s*/, "").replace(/\r\n/g, "\n");
-                        if (originContent == newData) {
+                        //最小化代码后比较，避免只有注释（如创建时间、描述）等变化时重写文件
+                        if (minifyCode(originContent) == minifyCode(content)) {
                             log(`和${file}内容相同，无需生成`, "#cc0");
                             return;
                         }
@@ -1500,37 +1318,72 @@ function saveCodeFile(dir: string, filePackage: string, content: string, fname: 
  * 创建一个代码区
  * 
  * @private
- * @param {HTMLElement} parent (description)
- * @param {string} filename (description)
- * @param {number} idx (description)
- * @param {string} ccode (description)
- * @param {string} scode (description)
+ * @param {HTMLElement} parent
+ * @param {string} filename
+ * @param {CodeOutputItem[]} outputs 本次生成的代码，按生成器分抽屉展示
  */
-function createContent(parent: HTMLElement, filename: string, idx: number, ccode: string, scode = "") {
+function createContent(parent: HTMLElement, filename: string, outputs: CodeOutputItem[]) {
     let pane = document.createElement("div");
     let style = pane.style;
     style.border = "#000 solid 1px";
     style.width = "100%";
     style.cssFloat = "left";
-    let idCopyClient = "btnCopyClient" + idx;
-    let idCopyServer = "btnCopyServer" + idx;
-    let template = `<div>${filename}</div>
-    <div style="width:50%;float:left;background:#eef">
-        客户端代码：<input type="button" value="复制客户端代码" id="${idCopyClient}" />
-        <pre style="width:100%;border:#ccf solid 1px;background:#000;color:#fff;font:'Microsoft Yahei';overflow:auto;"><code>${hljs.highlightAuto(ccode, ["typescript"]).value}</code></pre>
-    </div>
-    <div style="width:50%;float:left;background:#fee">
-        服务端代码：<input type="button" value="复制服务端代码" id="${idCopyServer}" />
-        <pre style="width:100%;border:#ccf solid 1px;background:#000;color:#fff;font:'Microsoft Yahei';overflow:auto;"><code>${hljs.highlightAuto(scode, ["java"]).value}</code></pre>
-    </div>`
-    pane.innerHTML = template;
+    //按生成器分组，一个生成器一个抽屉
+    let groups: { maker: string, items: CodeOutputItem[] }[] = [];
+    for (let item of outputs) {
+        if (!item || !item.code) {
+            continue;
+        }
+        let group = groups.filter(g => g.maker == item.maker)[0];
+        if (!group) {
+            group = { maker: item.maker, items: [] };
+            groups.push(group);
+        }
+        group.items.push(item);
+    }
+    let html = [`<div>${filename}</div>`];
+    groups.forEach((group, gi) => {
+        html.push(`<details ${gi == 0 ? "open" : ""} style="border:#ccc solid 1px;margin:2px 0;">`);
+        html.push(`<summary style="cursor:pointer;background:#eef;padding:2px 4px;">${group.maker}</summary>`);
+        group.items.forEach((item, fi) => {
+            html.push(`<div style="margin:4px;">`);
+            html.push(`<div>${item.name} <input type="button" value="复制" data-group="${gi}" data-file="${fi}" /></div>`);
+            html.push(`<pre style="width:100%;border:#ccf solid 1px;background:#000;color:#fff;font-family:'Microsoft Yahei';overflow:auto;"><code>${hljs.highlightAuto(item.code, item.lang ? [item.lang] : undefined).value}</code></pre>`);
+            html.push(`</div>`);
+        });
+        html.push(`</details>`);
+    });
+    pane.innerHTML = html.join("\n");
     parent.appendChild(pane);
-    $g(idCopyClient).addEventListener("click", e => {
-        clipboard.writeText(ccode);
-    });
-    $g(idCopyServer).addEventListener("click", e => {
-        clipboard.writeText(scode);
-    });
+    let buttons = pane.querySelectorAll("input[data-group]");
+    for (let i = 0; i < buttons.length; i++) {
+        let btn = buttons[i] as HTMLElement;
+        btn.addEventListener("click", () => {
+            clipboard.writeText(groups[+btn.dataset.group].items[+btn.dataset.file].code);
+        });
+    }
+}
+
+/**
+ * 代码区中的一个输出项
+ */
+interface CodeOutputItem {
+    /**
+     * 生成器名称，作为抽屉标题
+     */
+    maker: string;
+    /**
+     * 输出文件名
+     */
+    name: string;
+    /**
+     * 代码
+     */
+    code: string;
+    /**
+     * 用于高亮的语言
+     */
+    lang?: string;
 }
 
 /**
@@ -1691,8 +1544,4 @@ function postHttpData(url: string, post?: any) {
         req.write(postData);
         req.end();
     });
-}
-
-function getJavaName(name: string) {
-    return name[0].toUpperCase() + name.substr(1);
 }
