@@ -168,44 +168,50 @@ Object.defineProperties(Array.prototype, {
  * @param code
  */
 function minifyCode(code) {
-    var tokenizer = /"|(\/\*)|(\*\/)|(\/\/)|\n|\r/g, in_string = false, in_multiline_comment = false, in_singleline_comment = false, tmp, tmp2, new_str = [], ns = 0, from = 0, lc, rc;
-    tokenizer.lastIndex = 0;
-    while (tmp = tokenizer.exec(code)) {
-        lc = RegExp["$`"];
-        rc = RegExp["$'"];
-        if (!in_multiline_comment && !in_singleline_comment) {
-            tmp2 = lc.substring(from);
-            if (!in_string) {
-                tmp2 = tmp2.replace(/(\n|\r|\s)*/g, "");
+    var result = [], len = code.length, i = 0, quote = "";
+    while (i < len) {
+        var c = code.charAt(i);
+        var next = i + 1 < len ? code.charAt(i + 1) : "";
+        if (quote) {//字符串内容原样保留
+            result.push(c);
+            if (c == "\\" && i + 1 < len) {//转义字符，保留下一个字符
+                result.push(next);
+                i += 2;
+                continue;
             }
-            new_str[ns++] = tmp2;
-        }
-        from = tokenizer.lastIndex;
-        if (tmp[0] == "\"" && !in_multiline_comment && !in_singleline_comment) {
-            tmp2 = lc.match(/(\\)*$/);
-            if (!in_string || !tmp2 || (tmp2[0].length % 2) == 0) {
-                in_string = !in_string;
+            if (c == quote) {
+                quote = "";
             }
-            from--; // include " character in next catch
-            rc = code.substring(from);
+            i++;
+            continue;
         }
-        else if (tmp[0] == "/*" && !in_string && !in_multiline_comment && !in_singleline_comment) {
-            in_multiline_comment = true;
+        if (c == "\"" || c == "'" || c == "`") {
+            quote = c;
+            result.push(c);
+            i++;
+            continue;
         }
-        else if (tmp[0] == "*/" && !in_string && in_multiline_comment && !in_singleline_comment) {
-            in_multiline_comment = false;
+        if (c == "/" && next == "/") {//行注释，忽略到行尾
+            while (i < len && code.charAt(i) != "\n" && code.charAt(i) != "\r") {
+                i++;
+            }
+            continue;
         }
-        else if (tmp[0] == "//" && !in_string && !in_multiline_comment && !in_singleline_comment) {
-            in_singleline_comment = true;
+        if (c == "/" && next == "*") {//块注释，忽略到注释结束
+            i += 2;
+            while (i < len && !(code.charAt(i) == "*" && code.charAt(i + 1) == "/")) {
+                i++;
+            }
+            i += 2;
+            continue;
         }
-        else if ((tmp[0] == "\n" || tmp[0] == "\r") && !in_string && !in_multiline_comment && in_singleline_comment) {
-            in_singleline_comment = false;
+        if (c == " " || c == "\t" || c == "\n" || c == "\r" || c == "\f") {//去掉空白
+            i++;
+            continue;
         }
-        else if (!in_multiline_comment && !in_singleline_comment && !(/\n|\r|\s/.test(tmp[0]))) {
-            new_str[ns++] = tmp[0];
-        }
+        result.push(c);
+        i++;
     }
-    new_str[ns++] = rc;
-    return new_str.join("");
+    return result.join("");
 }
 //# sourceMappingURL=Extend.js.map
