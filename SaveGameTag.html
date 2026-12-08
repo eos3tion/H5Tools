@@ -112,14 +112,9 @@ ${getTagCode(content, "NPCAcceptType")}
     /**
      * ${comment}
      */
-    inline const static FString ${tag} = "${tagType}.${rawTag}";
-    
-    /**
-     * ${comment}
-     */
 	static FGameplayTag Get${tag}()
 	{
-		static FGameplayTag Tag = FGameplayTag::RequestGameplayTag(FName(${tag}));
+		static FGameplayTag Tag = FGameplayTag::RequestGameplayTag(FName(TEXT("${tagType}.${rawTag}")));
 		return Tag;
 	}`
             }
