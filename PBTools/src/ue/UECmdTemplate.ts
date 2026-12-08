@@ -55,11 +55,8 @@ export function addCmds(file: string, names: string[], c2stype: string, error: F
     }
 
     const intDict = cache.dict;
-    const baseCount = Object.keys(intDict).length;
 
     // 合并本页数据：基线里已有但本页没出现的常量原样保留
-    let added = 0;
-    let changed = 0;
     for (const name of names) {
         const icmd = icmds[name];
         const old = intDict[name];
@@ -71,12 +68,9 @@ export function addCmds(file: string, names: string[], c2stype: string, error: F
             error(`${name} 缺少整数指令号（(icmd)）`);
             continue;
         }
-        if (old === undefined) {
-            added++;
-        } else if (old != icmd) {
+        if (old !== undefined && old != icmd) {
             // 协议改了编号：直接覆盖，只提示一条
             error(`${name} 的指令号由 ${old} 改为 ${icmd}（已覆盖）`);
-            changed++;
         }
         intDict[name] = icmd;
     }
@@ -92,7 +86,6 @@ export function addCmds(file: string, names: string[], c2stype: string, error: F
  * 网络指令号表：指令在协议里就是一个 4 字节整型，没有名称形态。
  * 客户端发往服务端的指令以 ${c2stype} 结尾，服务端下发的消息以 _S 结尾。
  * 本文件由 PBTools 生成，请勿手工修改。
- * 本次生成：既有 ${baseCount} 条，新增 ${added} 条，变更 ${changed} 条，共 ${arr.length} 条。
  */
 class ${ModuleAPIName}NetCMDs
 {
