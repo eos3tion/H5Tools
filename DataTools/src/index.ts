@@ -16,6 +16,7 @@ type ParseExtraDataReturn = ReturnType<typeof XLSXDecoder.prototype.parseExtraDa
 
 hljs.loadLanguage("typescript");
 hljs.loadLanguage("java");
+hljs.loadLanguage("cpp");
 /**
  * 附加数据的接口配置文件夹
  */
@@ -29,7 +30,8 @@ var $g: any = (id) => { return document.getElementById(id) };
 function log(msg: string, color?: string) {
     let txtLog = $g("txtLog");
     if (txtLog) {
-        txtLog.innerHTML += color ? `<font color="${color}">${msg}</font><br/>` : `${msg}<br/>`;
+        //增量追加，不重写已有日志：innerHTML += 每次都重建整棵日志 DOM，日志一多就会拖垮渲染进程
+        txtLog.insertAdjacentHTML("beforeend", color ? `<font color="${color}">${msg}</font><br/>` : `${msg}<br/>`);
     }
 }
 
@@ -1315,6 +1317,52 @@ function saveCodeFile(dir: string, filePackage: string, content: string, fname: 
 }
 
 /**
+ * 单段代码做语法高亮的长度上限，超过后直接按纯文本展示。
+ * 超长代码（压缩过的 JS、几十万字符的单行等）高亮后会生成海量 span，内存占用翻几十倍，低配机器会把渲染进程撑崩
+ */
+const HighlightMaxCodeLength = 200 * 1024;
+/**
+ * 高亮结果 HTML 的长度上限，超过同样退化为纯文本，避免解析时峰值内存过高
+ */
+const HighlightMaxHtmlLength = 2 * 1024 * 1024;
+
+/**
+ * 往代码元素里填内容：能高亮就高亮，高亮失败或体积过大时退化为纯文本，
+ * 保证异常不外溢，不至于打断整个生成流程
+ * 
+ * @param {HTMLElement} codeEl
+ * @param {string} code
+ * @param {string} [lang]
+ */
+function fillCode(codeEl: HTMLElement, code: string, lang?: string) {
+    if (code.length > HighlightMaxCodeLength) {
+        codeEl.textContent = code;
+        return;
+    }
+    try {
+        let langs: string[] = undefined;
+        if (lang) {
+            if (hljs.getLanguage(lang)) {
+                langs = [lang];
+            } else {
+                //语言文件是异步加载的，未注册的语言一旦传给 highlightAuto 就会抛 Unknown language 异常
+                hljs.loadLanguage(lang);
+            }
+        }
+        let html = hljs.highlightAuto(code, langs).value;
+        if (html.length > HighlightMaxHtmlLength) {
+            codeEl.textContent = code;
+            return;
+        }
+        codeEl.innerHTML = html;
+    }
+    catch (e) {
+        console.warn(`代码高亮失败，改为纯文本展示：${e && e.message}`);
+        codeEl.textContent = code;
+    }
+}
+
+/**
  * 创建一个代码区
  * 
  * @private
@@ -1328,6 +1376,30 @@ function createContent(parent: HTMLElement, filename: string, outputs: CodeOutpu
     style.border = "#000 solid 1px";
     style.width = "100%";
     style.cssFloat = "left";
+    try {
+        fillContent(pane, filename, outputs);
+    }
+    catch (e) {
+        //渲染出错也要把代码露出来，不能把异常抛回生成流程
+        console.error("代码区渲染失败，改为纯文本展示", e);
+        while (pane.firstChild) {
+            pane.removeChild(pane.firstChild);
+        }
+        codeTextFallback(pane, filename, outputs);
+    }
+    parent.appendChild(pane);
+}
+
+/**
+ * 逐节点构建代码区内容。
+ * 抽屉不用 details/summary 实现：部分电脑上的浏览器渲染 details 时会直接崩掉渲染进程，
+ * 这里改用普通 div 手工做展开收起
+ * 
+ * @param {HTMLElement} pane
+ * @param {string} filename
+ * @param {CodeOutputItem[]} outputs
+ */
+function fillContent(pane: HTMLElement, filename: string, outputs: CodeOutputItem[]) {
     //按生成器分组，一个生成器一个抽屉
     let groups: { maker: string, items: CodeOutputItem[] }[] = [];
     for (let item of outputs) {
@@ -1341,27 +1413,89 @@ function createContent(parent: HTMLElement, filename: string, outputs: CodeOutpu
         }
         group.items.push(item);
     }
-    let html = [`<div>${filename}</div>`];
+    let title = document.createElement("div");
+    title.textContent = filename;
+    pane.appendChild(title);
     groups.forEach((group, gi) => {
-        html.push(`<details ${gi == 0 ? "open" : ""} style="border:#ccc solid 1px;margin:2px 0;">`);
-        html.push(`<summary style="cursor:pointer;background:#eef;padding:2px 4px;">${group.maker}</summary>`);
+        let fold = document.createElement("div");
+        fold.style.border = "#ccc solid 1px";
+        fold.style.margin = "2px 0";
+        let head = document.createElement("div");
+        head.style.cursor = "pointer";
+        head.style.background = "#eef";
+        head.style.padding = "2px 4px";
+        let mark = document.createElement("span");
+        head.appendChild(mark);
+        head.appendChild(document.createTextNode(group.maker));
+        let body = document.createElement("div");
+        fold.appendChild(head);
+        fold.appendChild(body);
+        //第一个生成器默认展开
+        let open = gi == 0;
+        let applyFold = () => {
+            body.style.display = open ? "" : "none";
+            mark.textContent = open ? "- " : "+ ";
+        };
+        applyFold();
+        head.addEventListener("click", () => {
+            open = !open;
+            applyFold();
+        });
         group.items.forEach((item, fi) => {
-            html.push(`<div style="margin:4px;">`);
-            html.push(`<div>${item.name} <input type="button" value="复制" data-group="${gi}" data-file="${fi}" /></div>`);
-            html.push(`<pre style="width:100%;border:#ccf solid 1px;background:#000;color:#fff;font-family:'Microsoft Yahei';overflow:auto;"><code>${hljs.highlightAuto(item.code, item.lang ? [item.lang] : undefined).value}</code></pre>`);
-            html.push(`</div>`);
+            let box = document.createElement("div");
+            box.style.margin = "4px";
+            let itemHead = document.createElement("div");
+            itemHead.textContent = item.name + " ";
+            let btn = document.createElement("input");
+            btn.type = "button";
+            btn.value = "复制";
+            btn.addEventListener("click", () => {
+                clipboard.writeText(groups[gi].items[fi].code);
+            });
+            itemHead.appendChild(btn);
+            box.appendChild(itemHead);
+            let pre = document.createElement("pre");
+            pre.style.width = "100%";
+            pre.style.border = "#ccf solid 1px";
+            pre.style.background = "#000";
+            pre.style.color = "#fff";
+            pre.style.fontFamily = "'Microsoft Yahei'";
+            pre.style.overflow = "auto";
+            let codeEl = document.createElement("code");
+            fillCode(codeEl, item.code, item.lang);
+            pre.appendChild(codeEl);
+            box.appendChild(pre);
+            body.appendChild(box);
         });
-        html.push(`</details>`);
+        pane.appendChild(fold);
     });
-    pane.innerHTML = html.join("\n");
-    parent.appendChild(pane);
-    let buttons = pane.querySelectorAll("input[data-group]");
-    for (let i = 0; i < buttons.length; i++) {
-        let btn = buttons[i] as HTMLElement;
-        btn.addEventListener("click", () => {
-            clipboard.writeText(groups[+btn.dataset.group].items[+btn.dataset.file].code);
-        });
-    }
+}
+
+/**
+ * 代码区渲染失败时的兜底：全部按纯文本展示，保证代码内容仍可复制查看
+ * 
+ * @param {HTMLElement} pane
+ * @param {string} filename
+ * @param {CodeOutputItem[]} outputs
+ */
+function codeTextFallback(pane: HTMLElement, filename: string, outputs: CodeOutputItem[]) {
+    let title = document.createElement("div");
+    title.textContent = filename;
+    pane.appendChild(title);
+    outputs.forEach(item => {
+        if (!item || !item.code) {
+            return;
+        }
+        let head = document.createElement("div");
+        head.textContent = item.name;
+        pane.appendChild(head);
+        let pre = document.createElement("pre");
+        pre.style.background = "#000";
+        pre.style.color = "#fff";
+        pre.style.overflow = "auto";
+        pre.textContent = item.code;
+        pane.appendChild(pre);
+    });
 }
 
 /**
